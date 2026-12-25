@@ -1606,9 +1606,8 @@ struct AIChatView: View {
                 }
             }
         }
-        .background(
-            DocumentImportPicker(
-                isPresented: $showDocumentPicker,
+        .sheet(isPresented: $showDocumentPicker) {
+            DocumentPickerSheet(
                 allowedContentTypes: [.image, .pdf, .plainText, .json, .sourceCode, .presentation, .spreadsheet, .data],
                 onPick: { [vm] urls in
                     for url in urls {
@@ -1616,7 +1615,7 @@ struct AIChatView: View {
                     }
                 }
             )
-        )
+        }
         // [T-minisurl-wrong-active-session] A draft opened from the UI has
         // sessionId nil at onAppear; when send() creates the real session,
         // adopt it as the frontmost one here — this view being mounted IS the
@@ -2194,47 +2193,53 @@ struct AIChatView: View {
     }
 }
 
-
-/// UIKit-backed replacement for SwiftUI `.fileImporter` on iOS 18.4 where the
-/// importer completion can be dropped after the Files picker dismisses.
 #if os(iOS)
-private struct DocumentImportPicker: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
+/// Presents a UIKit document picker as a SwiftUI sheet. This avoids the
+/// SwiftUI `.fileImporter` completion being dropped after the Files picker
+/// dismisses on iOS 18.4, while keeping presentation lifecycle under SwiftUI.
+private struct DocumentPickerSheet: View {
     let allowedContentTypes: [UTType]
     let onPick: ([URL]) -> Void
+    @Environment(\.dismiss) private var dismiss
 
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        UIViewController()
+    var body: some View {
+        DocumentPickerRepresentable(
+            allowedContentTypes: allowedContentTypes,
+            onPick: { urls in
+                onPick(urls)
+                dismiss()
+            },
+            onCancel: { dismiss() }
+        )
     }
+}
 
-    func updateUIViewController(_ controller: UIViewController, context: Context) {
-        guard isPresented, controller.presentedViewController == nil,
-              !context.coordinator.isPresenting else { return }
-        context.coordinator.isPresenting = true
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: false)
-        picker.delegate = context.coordinator
+private struct DocumentPickerRepresentable: UIViewControllerRepresentable {
+    let allowedContentTypes: [UTType]
+    let onPick: ([URL]) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: true)
         picker.allowsMultipleSelection = true
-        picker.modalPresentationStyle = .fullScreen
-        controller.present(picker, animated: true) { [weak coordinator = context.coordinator] in
-            coordinator?.isPresenting = false
-        }
+        picker.delegate = context.coordinator
+        return picker
     }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let parent: DocumentImportPicker
-        var isPresenting = false
-
-        init(parent: DocumentImportPicker) { self.parent = parent }
+        var parent: DocumentPickerRepresentable
+        init(_ parent: DocumentPickerRepresentable) { self.parent = parent }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            parent.isPresented = false
             parent.onPick(urls)
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            parent.isPresented = false
+            parent.onCancel()
         }
     }
 }
