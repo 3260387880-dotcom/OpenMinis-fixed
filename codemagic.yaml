@@ -65,11 +65,11 @@ workflows:
           rm -rf build/ipa && mkdir -p build/ipa/Payload
           cp -R "$APP" build/ipa/Payload/
           (cd build/ipa && zip -qry ../OpenMinis-ipa.ipa Payload)
-          ls -lh build/ipa/OpenMinis-ipa.ipa
+          ls -lh build/OpenMinis-ipa.ipa
 
           # 把 IPA 复制到 Codemagic 可识别的位置
           mkdir -p $CM_BUILD_DIR/build
-          cp build/ipa/OpenMinis-ipa.ipa $CM_BUILD_DIR/build/
+          cp build/OpenMinis-ipa.ipa $CM_BUILD_DIR/build/
 
     artifacts:
       - build/*.ipa
