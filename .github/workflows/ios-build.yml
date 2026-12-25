@@ -15,29 +15,45 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     steps:
-      - name: Checkout with native submodules
+      - name: Checkout upstream source
         uses: actions/checkout@v4
         with:
+          repository: OpenMinis/OpenMinis
+          ref: main
+          path: source
           submodules: recursive
 
+      - name: Fetch patch and source
+        run: |
+          git clone --depth 1 https://github.com/3260387880-dotcom/OpenMinis-fixed.git helper
+          cp helper/OpenMinis-FilesPicker-and-Engine-fix.patch .
+          git -C source apply --check ../OpenMinis-FilesPicker-and-Engine-fix.patch && git -C source apply ../OpenMinis-FilesPicker-and-Engine-fix.patch
+
+      - name: Resolve project root
+        run: echo "workdir=$PWD/source" >> "$GITHUB_ENV"
+
       - name: Select Xcode
+        working-directory: ${{ env.workdir }}
         run: |
           ls -d /Applications/Xcode*.app || true
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
           xcodebuild -version
 
       - name: Install build tools
+        working-directory: ${{ env.workdir }}
         run: |
           brew install ninja llvm libarchive pkg-config
           python3 -m pip install --user meson
           echo "$HOME/Library/Python/$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')/bin" >> "$GITHUB_PATH"
 
       - name: Prepare configuration
+        working-directory: ${{ env.workdir }}
         run: |
           [ -f src/ios/Configs/ProviderCustomization.xcconfig ] || \
             cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
 
       - name: Build native dependencies
+        working-directory: ${{ env.workdir }}
         run: |
           ./deps/build_lame.sh
           ./deps/build_ffmpeg.sh
@@ -82,5 +98,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: OpenMinis-ipa
-          path: build/ipa/OpenMinis-ipa.ipa
+          path: source/build/ipa/OpenMinis-ipa.ipa
           if-no-files-found: error
