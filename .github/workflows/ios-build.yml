@@ -42,13 +42,28 @@ jobs:
       - name: Install build tools
         working-directory: ${{ env.workdir }}
         run: |
-          brew install ninja llvm lld libarchive pkg-config meson go
+          brew install ninja llvm lld libarchive pkg-config meson
+          # The upstream rclone module pins an older go-json-experiment API;
+          # use Go 1.25 instead of Homebrew's latest Go (currently 1.27).
+          brew install go@1.25
+          echo "/opt/homebrew/opt/go@1.25/bin" >> "$GITHUB_PATH"
+          go version
 
       - name: Prepare configuration
         working-directory: ${{ env.workdir }}
         run: |
           [ -f src/ios/Configs/ProviderCustomization.xcconfig ] || \
             cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
+
+      - name: Preflight toolchain and source checks
+        working-directory: ${{ env.workdir }}
+        run: |
+          command -v go && go version
+          command -v meson && meson --version
+          test -f deps/rclone-mobile/go.mod
+          test -f deps/build_rclone_ios.sh
+          grep -q '^go 1.25' deps/rclone-mobile/go.mod
+          grep -q 'github.com/go-json-experiment/json' deps/rclone-mobile/go.mod
 
       - name: Build native dependencies
         working-directory: ${{ env.workdir }}
