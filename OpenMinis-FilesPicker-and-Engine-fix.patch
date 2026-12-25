@@ -1,8 +1,96 @@
+diff --git a/src/ios/Views/Chat/AIChatView/AIChatView.swift b/src/ios/Views/Chat/AIChatView/AIChatView.swift
+--- a/src/ios/Views/Chat/AIChatView/AIChatView.swift
++++ b/src/ios/Views/Chat/AIChatView/AIChatView.swift
+@@ -1606,20 +1606,15 @@
+                 }
+             }
+         }
+-        .fileImporter(
+-            isPresented: $showDocumentPicker,
+-            allowedContentTypes: [.image, .pdf, .plainText, .json, .sourceCode, .presentation, .spreadsheet, .data],
+-            allowsMultipleSelection: true
+-        ) { [vm] result in
+-            // [INV-261022-05] `[vm]`, not `self`: see the .onReceive pair below.
+-            switch result {
+-            case .success(let urls):
+-                for url in urls {
+-                    vm.addFileAttachment(from: url)
+-                }
+-            case .failure(let error):
+-                minisLogger.error("File import failed: \(error.localizedDescription)")
+-            }
++        .sheet(isPresented: $showDocumentPicker) {
++            DocumentPickerSheet(
++                allowedContentTypes: [.image, .pdf, .plainText, .json, .sourceCode, .presentation, .spreadsheet, .data],
++                onPick: { [vm] urls in
++                    for url in urls {
++                        vm.addFileAttachment(from: url)
++                    }
++                }
++            )
+         }
+         // [T-minisurl-wrong-active-session] A draft opened from the UI has
+         // sessionId nil at onAppear; when send() creates the real session,
+@@ -2197,3 +2192,55 @@
+         .environmentObject(vm)
+     }
+ }
++
++#if os(iOS)
++/// Presents a UIKit document picker as a SwiftUI sheet. This avoids the
++/// SwiftUI `.fileImporter` completion being dropped after the Files picker
++/// dismisses on iOS 18.4, while keeping presentation lifecycle under SwiftUI.
++private struct DocumentPickerSheet: View {
++    let allowedContentTypes: [UTType]
++    let onPick: ([URL]) -> Void
++    @Environment(\.dismiss) private var dismiss
++
++    var body: some View {
++        DocumentPickerRepresentable(
++            allowedContentTypes: allowedContentTypes,
++            onPick: { urls in
++                onPick(urls)
++                dismiss()
++            },
++            onCancel: { dismiss() }
++        )
++    }
++}
++
++private struct DocumentPickerRepresentable: UIViewControllerRepresentable {
++    let allowedContentTypes: [UTType]
++    let onPick: ([URL]) -> Void
++    let onCancel: () -> Void
++
++    func makeCoordinator() -> Coordinator { Coordinator(self) }
++
++    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
++        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: true)
++        picker.allowsMultipleSelection = true
++        picker.delegate = context.coordinator
++        return picker
++    }
++
++    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
++
++    final class Coordinator: NSObject, UIDocumentPickerDelegate {
++        var parent: DocumentPickerRepresentable
++        init(_ parent: DocumentPickerRepresentable) { self.parent = parent }
++
++        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++            parent.onPick(urls)
++        }
++
++        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
++            parent.onCancel()
++        }
++    }
++}
++#endif
 diff --git a/src/ios/MinisTests/Standalone/JITRecoveryOffsetsTests.swift b/src/ios/MinisTests/Standalone/JITRecoveryOffsetsTests.swift
-index 977c12c..47624c3 100644
 --- a/src/ios/MinisTests/Standalone/JITRecoveryOffsetsTests.swift
 +++ b/src/ios/MinisTests/Standalone/JITRecoveryOffsetsTests.swift
-@@ -39,11 +39,13 @@ check("segfault_was_write stored as a 1-byte bool (the gadgets use strb)",
+@@ -39,11 +39,13 @@
        && !kernel.contains("*(int *)(cpu_ptr + CRASH_CPU_segfault_was_write)"))
  check("never resumes on an SP outside this thread's stack (a bad SP = whole-app SIGILL)",
        kernel.contains("exit_sp != 0 && (exit_sp & 0xf) == 0")
@@ -18,112 +106,25 @@ index 977c12c..47624c3 100644
  print("▶️  generated header (present after deps/build_ish.sh)")
  let shipped = src("../../deps/include/ish/cpu-offsets.h")
 diff --git a/src/ios/MinisTests/Standalone/StateWriterSelfCaptureUAFTests.swift b/src/ios/MinisTests/Standalone/StateWriterSelfCaptureUAFTests.swift
-index 8dfdf39..0be8c3b 100644
 --- a/src/ios/MinisTests/Standalone/StateWriterSelfCaptureUAFTests.swift
 +++ b/src/ios/MinisTests/Standalone/StateWriterSelfCaptureUAFTests.swift
-@@ -40,9 +40,9 @@ check("screenSaverNow writer captures the projected Binding",
+@@ -40,9 +40,9 @@
        chat.contains("$visibleScreenSaverNow.removeDuplicates()) { [screenSaverNow = $screenSaverNowThisChat] in"))
  check("no bare state write left in those .onReceive",
        !chat.contains("{ keepAwakeThisChat = $0 }") && !chat.contains("{ screenSaverNowThisChat = $0 }"))
 -let importer = slice(chat, from: ".fileImporter(\n            isPresented: $showDocumentPicker", to: "switch result {")
-+let importer = slice(chat, from: "DocumentImportPicker(\n                isPresented: $showDocumentPicker", to: "onPick: { [vm] urls in")
- check("file importer found", !importer.isEmpty)
+-check("file importer found", !importer.isEmpty)
 -check("file importer completion captures [vm]", importer.contains(") { [vm] result in"))
-+check("file importer completion captures [vm]", importer.contains("onPick: { [vm] urls in"))
++let importer = slice(chat, from: ".sheet(isPresented: $showDocumentPicker)", to: "onPick: { [vm] urls in")
++check("file picker sheet found", !importer.isEmpty)
++check("file picker completion captures [vm]", importer.contains("onPick: { [vm] urls in"))
  
  print("[2] ContentView")
  let list = source("Views/ContentView/ContentView+SessionList.swift")
-diff --git a/src/ios/Views/Chat/AIChatView/AIChatView.swift b/src/ios/Views/Chat/AIChatView/AIChatView.swift
-index 95fadd3..5a4a171 100644
---- a/src/ios/Views/Chat/AIChatView/AIChatView.swift
-+++ b/src/ios/Views/Chat/AIChatView/AIChatView.swift
-@@ -1606,21 +1606,17 @@ struct AIChatView: View {
-                 }
-             }
-         }
--        .fileImporter(
--            isPresented: $showDocumentPicker,
--            allowedContentTypes: [.image, .pdf, .plainText, .json, .sourceCode, .presentation, .spreadsheet, .data],
--            allowsMultipleSelection: true
--        ) { [vm] result in
--            // [INV-261022-05] `[vm]`, not `self`: see the .onReceive pair below.
--            switch result {
--            case .success(let urls):
--                for url in urls {
--                    vm.addFileAttachment(from: url)
-+        .background(
-+            DocumentImportPicker(
-+                isPresented: $showDocumentPicker,
-+                allowedContentTypes: [.image, .pdf, .plainText, .json, .sourceCode, .presentation, .spreadsheet, .data],
-+                onPick: { [vm] urls in
-+                    for url in urls {
-+                        vm.addFileAttachment(from: url)
-+                    }
-                 }
--            case .failure(let error):
--                minisLogger.error("File import failed: \(error.localizedDescription)")
--            }
--        }
-+            )
-+        )
-         // [T-minisurl-wrong-active-session] A draft opened from the UI has
-         // sessionId nil at onAppear; when send() creates the real session,
-         // adopt it as the frontmost one here — this view being mounted IS the
-@@ -2197,3 +2193,49 @@ struct AIChatView: View {
-         .environmentObject(vm)
-     }
- }
-+
-+
-+/// UIKit-backed replacement for SwiftUI `.fileImporter` on iOS 18.4 where the
-+/// importer completion can be dropped after the Files picker dismisses.
-+#if os(iOS)
-+private struct DocumentImportPicker: UIViewControllerRepresentable {
-+    @Binding var isPresented: Bool
-+    let allowedContentTypes: [UTType]
-+    let onPick: ([URL]) -> Void
-+
-+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-+
-+    func makeUIViewController(context: Context) -> UIViewController {
-+        UIViewController()
-+    }
-+
-+    func updateUIViewController(_ controller: UIViewController, context: Context) {
-+        guard isPresented, controller.presentedViewController == nil,
-+              !context.coordinator.isPresenting else { return }
-+        context.coordinator.isPresenting = true
-+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedContentTypes, asCopy: false)
-+        picker.delegate = context.coordinator
-+        picker.allowsMultipleSelection = true
-+        picker.modalPresentationStyle = .fullScreen
-+        controller.present(picker, animated: true) { [weak coordinator = context.coordinator] in
-+            coordinator?.isPresenting = false
-+        }
-+    }
-+
-+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-+        let parent: DocumentImportPicker
-+        var isPresenting = false
-+
-+        init(parent: DocumentImportPicker) { self.parent = parent }
-+
-+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-+            parent.isPresented = false
-+            parent.onPick(urls)
-+        }
-+
-+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-+            parent.isPresented = false
-+        }
-+    }
-+}
-+#endif
 diff --git a/src/ios/iSH/ISHKernel.m b/src/ios/iSH/ISHKernel.m
-index 93e9062..55861ac 100644
 --- a/src/ios/iSH/ISHKernel.m
 +++ b/src/ios/iSH/ISHKernel.m
-@@ -692,7 +692,10 @@ static void jit_crash_handler(int sig, siginfo_t *info, void *ctx) {
+@@ -692,7 +692,10 @@
              // Restore SP to the value saved by fiber_enter
              uc->uc_mcontext->__ss.__sp = exit_sp;
  
@@ -136,10 +137,9 @@ index 93e9062..55861ac 100644
  
              // Unblock signal so it can fire again
 diff --git a/src/ios/iSH/ISHShellExecutor.m b/src/ios/iSH/ISHShellExecutor.m
-index c8cd049..5f2fdc5 100644
 --- a/src/ios/iSH/ISHShellExecutor.m
 +++ b/src/ios/iSH/ISHShellExecutor.m
-@@ -871,7 +871,11 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
+@@ -871,7 +871,11 @@
      struct task *rootTask = pid_get_task((dword_t)pid);
      pid_t_ pgid = 0;
      if (rootTask) {
