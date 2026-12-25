@@ -42,7 +42,7 @@ jobs:
       - name: Install build tools
         working-directory: ${{ env.workdir }}
         run: |
-          brew install ninja llvm lld libarchive pkg-config meson
+          brew install ninja llvm lld libarchive pkg-config meson go
 
       - name: Prepare configuration
         working-directory: ${{ env.workdir }}
