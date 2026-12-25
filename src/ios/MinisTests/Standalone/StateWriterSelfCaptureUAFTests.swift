@@ -40,9 +40,9 @@ check("screenSaverNow writer captures the projected Binding",
       chat.contains("$visibleScreenSaverNow.removeDuplicates()) { [screenSaverNow = $screenSaverNowThisChat] in"))
 check("no bare state write left in those .onReceive",
       !chat.contains("{ keepAwakeThisChat = $0 }") && !chat.contains("{ screenSaverNowThisChat = $0 }"))
-let importer = slice(chat, from: "DocumentImportPicker(\n                isPresented: $showDocumentPicker", to: "onPick: { [vm] urls in")
-check("file importer found", !importer.isEmpty)
-check("file importer completion captures [vm]", importer.contains("onPick: { [vm] urls in"))
+let importer = slice(chat, from: ".sheet(isPresented: $showDocumentPicker)", to: "onPick: { [vm] urls in")
+check("file picker sheet found", !importer.isEmpty)
+check("file picker completion captures [vm]", importer.contains("onPick: { [vm] urls in"))
 
 print("[2] ContentView")
 let list = source("Views/ContentView/ContentView+SessionList.swift")
