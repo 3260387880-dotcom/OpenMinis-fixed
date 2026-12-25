@@ -1,0 +1,75 @@
+workflows:
+  openminis-ios:
+    name: Build OpenMinis iOS IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "src/ios/Minis.xcodeproj"
+        XCODE_SCHEME: "Minis"
+    scripts:
+      - name: Checkout upstream OpenMinis + apply patch
+        script: |
+          # 克隆上游完整源码（含 submodules）
+          git clone --recurse-submodules --depth 1 https://github.com/OpenMinis/OpenMinis.git source
+
+          # 把本仓库的 patch 复制过来并应用
+          cp $CM_BUILD_DIR/OpenMinis-FilesPicker-and-Engine-fix.patch .
+          cd source
+          git apply --check ../OpenMinis-FilesPicker-and-Engine-fix.patch
+          git apply ../OpenMinis-FilesPicker-and-Engine-fix.patch
+          echo "workdir=$PWD" >> $CM_ENV
+
+      - name: Install build tools
+        script: |
+          brew install ninja llvm lld libarchive pkg-config meson
+          # 使用 Go 1.25（上游 rclone 需要）
+          brew install go@1.25
+          echo "PATH=/opt/homebrew/opt/go@1.25/bin:$PATH" >> $CM_ENV
+          export PATH="/opt/homebrew/opt/go@1.25/bin:$PATH"
+          go version
+          meson --version
+
+      - name: Prepare configuration
+        script: |
+          cd $workdir
+          if [ ! -f src/ios/Configs/ProviderCustomization.xcconfig ]; then
+            cp src/ios/Configs/ProviderCustomization.xcconfig.example \
+               src/ios/Configs/ProviderCustomization.xcconfig
+          fi
+
+      - name: Build native dependencies
+        script: |
+          cd $workdir
+          ./deps/build_lame.sh
+          ./deps/build_ffmpeg.sh
+          ./deps/build_ish.sh
+          ./deps/prepare_alpine_rootfs.sh
+          ./deps/build_rclone_ios.sh
+
+      - name: Build app and package unsigned IPA
+        script: |
+          cd $workdir
+          xcodebuild -project src/ios/Minis.xcodeproj \
+            -scheme Minis \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/DerivedData \
+            build
+
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP"
+
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../OpenMinis-ipa.ipa Payload)
+          ls -lh build/ipa/OpenMinis-ipa.ipa
+
+          # 把 IPA 复制到 Codemagic 可识别的位置
+          mkdir -p $CM_BUILD_DIR/build
+          cp build/ipa/OpenMinis-ipa.ipa $CM_BUILD_DIR/build/
+
+    artifacts:
+      - build/*.ipa
